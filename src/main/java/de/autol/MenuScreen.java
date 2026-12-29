@@ -6,13 +6,17 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.function.IntFunction;
 
 public class MenuScreen extends Screen {
-    private static final String[] TABS = {"Allgemein", "Ausloeser", "PvP", "Void", "Panik", "Befehle"};
+    private static final String[] TABS = {"Allgemein", "Auslöser", "Sturz", "PvP", "Panik", "Befehle", "Mehr"};
+    private static final String[] MODI = {"Automatisch", "Ab Falldistanz", "Beides"};
     private final AutoL mod;
     private int tab = 0;
     private static final int ROWS = 6;
@@ -45,9 +49,27 @@ public class MenuScreen extends Screen {
             box.setValue(mod.get("nachricht"));
             box.setResponder(text -> mod.set("nachricht", text));
             addRenderableWidget(box);
+            half("testmodus", "Testmodus", 0, 176, "Zeigt nur an, was ausgelöst hätte. Es wird kein Befehl gesendet.");
+            half("ton", "Ton", 1, 176, "Spielt beim Auslösen einen Ton ab.");
         } else if (tab == 1) {
-            grid(AutoL.TRIGGER, 50);
+            grid(AutoL.TRIGGER, 46);
         } else if (tab == 2) {
+            half("fall", "Fallschaden", 0, 48, "Löst vor einem gefährlichen Aufprall aus.");
+            half("elytra", "Elytra-Crash", 1, 48, "Löst aus, bevor du gegen eine Wand, auf den Boden oder in Lava fliegst.");
+            int modus = Math.clamp((int) mod.num("fallModus", 0), 0, 2);
+            Button b = Button.builder(Component.literal("Fallschutz: " + MODI[modus]), x -> {
+                mod.set("fallModus", String.valueOf((modus + 1) % 3)); rebuildWidgets();
+            }).bounds(width / 2 - 100, 71, 200, 20).build();
+            b.setTooltip(Tooltip.create(Component.literal("Automatisch: nach berechnetem Schaden und deiner Herzgrenze.\n"
+                    + "Ab Falldistanz: nur nach der Zahl der Blöcke.\nBeides: was zuerst zutrifft.")));
+            addRenderableWidget(b);
+            slider("fallDistanz", "Falldistanz", 3, 150, " Blöcke", 94).active = modus != 0;
+            zeit("fallVorlauf", "Fall-Vorlauf", 4, 60, 117);
+            zeit("elytraVorlauf", "Elytra-Vorlauf", 4, 60, 140);
+            slider("elytraHaltbarkeit", "Elytra-Haltbarkeit", 1, 100, "", 163);
+            half("elytraKaputt", "Elytra kaputt", 0, 186, "Löst aus, wenn die Elytra unter die eingestellte Haltbarkeit fällt und ein Absturz gefährlich wäre.");
+            half("lava", "Lava/Feuer", 1, 186, "Gilt auch für einen Sturz in Lava.");
+        } else if (tab == 3) {
             addRenderableWidget(Button.builder(Component.literal("Alle PvP an"), x -> all(true))
                     .bounds(left, 50, 153, 20).build());
             addRenderableWidget(Button.builder(Component.literal("Alle PvP aus"), x -> all(false))
@@ -59,7 +81,7 @@ public class MenuScreen extends Screen {
             toggle("panikOhneLaufen", "Lauftasten ignorieren", left + 55, 98, 200);
             addRenderableWidget(Button.builder(keyLabel(), b -> {
                 waiting = true;
-                b.setMessage(Component.literal("Taste druecken (Entf = keine)"));
+                b.setMessage(Component.literal("Taste drücken (Entf = keine)"));
             }).bounds(left + 55, 146, 200, 20).build());
             toggle("panikTasteAn", "Paniktaste aktiv", left + 55, 170, 200);
         } else if (tab == 5) {
@@ -75,7 +97,7 @@ public class MenuScreen extends Screen {
                 box.setResponder(text -> mod.set(key, text));
                 addRenderableWidget(box);
             }
-            addRenderableWidget(Button.builder(Component.literal("< Zurueck"), x -> {
+            addRenderableWidget(Button.builder(Component.literal("< Zurück"), x -> {
                 page = (page + pages - 1) % pages; rebuildWidgets();
             }).bounds(left, 188, 153, 20).build());
             addRenderableWidget(Button.builder(Component.literal("Weiter >"), x -> {
@@ -85,6 +107,11 @@ public class MenuScreen extends Screen {
             slider("minY_overworld", "Oberwelt Y", -128, 200, "", 60);
             slider("minY_nether", "Nether Y", -64, 120, "", 84);
             slider("minY_end", "End Y", -64, 120, "", 108);
+            zeit("pause", "Pause zwischen Befehlen", 0, 100, 132);
+            zeit("schutzzeit", "Schutzzeit nach Beitritt", 0, 100, 156);
+            Button b = toggle("explosionGenau", "Explosionen berechnen", width / 2 - 100, 180, 200);
+            b.setTooltip(Tooltip.create(Component.literal("AN: TNT, Kristalle, Betten und Anker lösen nur aus, wenn sie dich "
+                    + "trotz Rüstung unter die Herzgrenze bringen.\nAUS: Es zählt nur die Entfernung.")));
         }
         addRenderableWidget(Button.builder(Component.literal("Fertig"), x -> onClose())
                 .bounds(width / 2 - 75, height - 24, 150, 20).build());
@@ -126,8 +153,13 @@ public class MenuScreen extends Screen {
         rebuildWidgets();
     }
 
-    private void toggle(String key, String name, int x, int y, int w) {
-        addRenderableWidget(Button.builder(label(key, name), b -> {
+    // Halbbreiter Schalter mit Erklaerung; spalte 0 links, 1 rechts
+    private void half(String key, String name, int spalte, int y, String hilfe) {
+        toggle(key, name, width / 2 - 155 + spalte * 157, y, 153).setTooltip(Tooltip.create(Component.literal(hilfe)));
+    }
+
+    private Button toggle(String key, String name, int x, int y, int w) {
+        return addRenderableWidget(Button.builder(label(key, name), b -> {
             mod.set(key, String.valueOf(!mod.on(key)));
             b.setMessage(label(key, name));
         }).bounds(x, y, w, 20).build());
@@ -137,17 +169,26 @@ public class MenuScreen extends Screen {
         return Component.literal(name + ": " + (mod.on(key) ? "AN" : "AUS"));
     }
 
-    private void slider(String key, String name, int min, int max, String unit, int y) {
+    private AbstractSliderButton slider(String key, String name, int min, int max, String unit, int y) {
+        return slider(key, name, min, max, y, n -> n + unit);
+    }
+
+    // Wert in Ticks, Anzeige in Sekunden
+    private void zeit(String key, String name, int min, int max, int y) {
+        slider(key, name, min, max, y, n -> String.format(Locale.GERMAN, "%.2f s", n / 20.0));
+    }
+
+    private AbstractSliderButton slider(String key, String name, int min, int max, int y, IntFunction<String> text) {
         double start = Math.clamp((mod.num(key, min) - min) / (max - min), 0.0, 1.0);
         AbstractSliderButton s = new AbstractSliderButton(width / 2 - 100, y, 200, 20, Component.empty(), start) {
             { updateMessage(); }
             private int current() { return (int) Math.round(min + value * (max - min)); }
             @Override protected void updateMessage() {
-                setMessage(Component.literal(name + ": " + current() + unit));
+                setMessage(Component.literal(name + ": " + text.apply(current())));
             }
             @Override protected void applyValue() { mod.set(key, String.valueOf(current())); }
         };
-        addRenderableWidget(s);
+        return addRenderableWidget(s);
     }
 
     @Override
@@ -160,6 +201,8 @@ public class MenuScreen extends Screen {
                 g.drawString(font, all.get(page * ROWS + i)[1], width / 2 - 155, 56 + i * 22, 0xFFFFFFFF);
         }
         if (tab == 0) g.drawCenteredString(font, "Standardbefehl:", width / 2, 140, 0xFFFFFFFF);
+        if (tab == 0 && !mod.zuletzt.isEmpty() && height >= 250)
+            g.drawCenteredString(font, "Zuletzt: " + mod.zuletzt, width / 2, 204, 0xFFAAAAAA);
     }
 
     @Override

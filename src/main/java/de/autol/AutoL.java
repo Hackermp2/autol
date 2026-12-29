@@ -6,6 +6,7 @@ import java.util.Properties;
 import java.util.HashSet;
 import java.util.Set;
 import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
@@ -32,8 +33,11 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.monster.Creeper;
-import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.RespawnAnchorBlock;
+import net.minecraft.core.BlockPos;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
@@ -59,6 +63,15 @@ public class AutoL implements ClientModInitializer {
     private float lastHp = -1;
     private float lastHit = 0;
     private int hitAge = 0;
+    private int schutzTicks = 0;   // nach Beitritt/Weltwechsel keine automatische Ausloesung
+    private int ruhe = 0;          // Ticks ohne Gefahr
+    private int seitSenden = 0;    // Ticks seit dem letzten Befehl
+    private int elytraTicks = 0;   // so viele Ticks nacheinander droht ein Elytra-Aufprall
+    private int totems = -1;
+    private int totemWeg = 0;      // Ticks, in denen ein verschwundenes Totem noch zaehlt
+    private int totemAlarm = 0;
+    private KeyMapping menuTaste, schalterTaste;
+    String zuletzt = "";           // letzte Ausloesung, Anzeige im Menue
     private String pvp = null;     // Art des letzten Spielerschadens, sonst null
 
     @Override
@@ -78,6 +91,8 @@ public class AutoL implements ClientModInitializer {
                     c.getSource().sendFeedback(Component.literal("AutoL: Config neu geladen"));
                     return 1;
                 }))));
+        menuTaste = taste("key.autol.menu");
+        schalterTaste = taste("key.autol.toggle");
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             if (pending == 0) return;
@@ -88,15 +103,21 @@ public class AutoL implements ClientModInitializer {
         });
     }
 
+    private static KeyMapping taste(String name) {
+        return KeyBindingHelper.registerKeyBinding(new KeyMapping(name, InputConstants.Type.KEYSYM,
+                InputConstants.UNKNOWN.getValue(), KeyMapping.Category.MISC));
+    }
+
     static final String[][] TRIGGER = {
-        {"leben", "Wenig Leben"}, {"naechster", "Naechster Treffer"}, {"lava", "Lava/Feuer"},
+        {"leben", "Wenig Leben"}, {"naechster", "Nächster Treffer"}, {"lava", "Lava/Feuer"},
         {"void", "Void"}, {"fall", "Fallschaden"}, {"elytra", "Elytra-Crash"},
+        {"elytraKaputt", "Elytra fast kaputt"}, {"totem", "Totem verbraucht"},
         {"creeper", "Creeper"}, {"tnt", "TNT/Lore"}, {"kristall", "Endkristall"},
         {"warden", "Warden"}, {"feuerball", "Feuerball"}, {"block", "Amboss/Tropfstein"},
         {"falle", "Bett/Anker"}};
     static final String[][] PVP = {
         {"pvpNahkampf", "Nahkampf"}, {"pvpMace", "Mace"}, {"pvpSpeer", "Speer"},
-        {"pvpPfeil", "Pfeile"}, {"pvpDreizack", "Dreizack"}, {"pvpTrank", "Traenke"},
+        {"pvpPfeil", "Pfeile"}, {"pvpDreizack", "Dreizack"}, {"pvpTrank", "Tränke"},
         {"pvpFeuerwerk", "Feuerwerk"}};
 
     private void load() {
@@ -114,12 +135,22 @@ public class AutoL implements ClientModInitializer {
         cfg.setProperty("minY_overworld", "-66");
         cfg.setProperty("minY_nether", "-2");
         cfg.setProperty("minY_end", "30");
+        cfg.setProperty("fallModus", "0");          // 0 automatisch, 1 ab Falldistanz, 2 beides
+        cfg.setProperty("fallDistanz", "20");       // Bloecke
+        cfg.setProperty("fallVorlauf", "20");       // Ticks vor dem Aufprall
+        cfg.setProperty("elytraVorlauf", "24");
+        cfg.setProperty("elytraHaltbarkeit", "10");
+        cfg.setProperty("explosionGenau", "true");
+        cfg.setProperty("pause", "0");              // Ticks zwischen zwei Befehlen
+        cfg.setProperty("schutzzeit", "20");        // Ticks nach Beitritt/Weltwechsel
+        cfg.setProperty("ton", "true");
+        cfg.setProperty("testmodus", "false");
         for (String[] t : TRIGGER) cfg.setProperty(t[0], "true");
         for (String[] t : PVP) cfg.setProperty(t[0], "false");
         Path file = FabricLoader.getInstance().getConfigDir().resolve("autol.properties");
         if (Files.exists(file)) {
             try (Reader r = Files.newBufferedReader(file)) { cfg.load(r); }
-            catch (IOException e) { e.printStackTrace(); }
+            catch (IOException | IllegalArgumentException e) { e.printStackTrace(); }
         } else {
             save();
         }
@@ -160,10 +191,22 @@ public class AutoL implements ClientModInitializer {
 
     private void tick(Minecraft mc) {
         if (openMenu) { openMenu = false; mc.setScreen(new MenuScreen(this)); }
+        while (menuTaste.consumeClick()) if (mc.screen == null) mc.setScreen(new MenuScreen(this));
+        boolean umschalten = false;
+        while (schalterTaste.consumeClick()) umschalten = !umschalten;
         LocalPlayer p = mc.player;
-        if (p == null || mc.level == null) { lastHp = -1; lastHit = 0; lastCause = null; pvp = null; pending = 0; failed = false; lastPos = null; return; }
+        if (p == null || mc.level == null) { lastHp = -1; lastHit = 0; lastCause = null; pvp = null; pending = 0; failed = false; lastPos = null; lastLevel = null; totems = -1; totemAlarm = 0; return; }
+        if (umschalten) {
+            set("aktiv", String.valueOf(!on("aktiv")));
+            save();
+            p.displayClientMessage(Component.literal("AutoL: " + (on("aktiv") ? "AN" : "AUS")), true);
+        }
 
         float hp = p.getHealth() + p.getAbsorptionAmount();
+        seitSenden++;
+        if (mc.level != lastLevel) { schutzTicks = (int) num("schutzzeit", 20); lastCause = null; totems = -1; totemAlarm = 0; }
+        // Waehrend der Schutzzeit laedt das Leben erst: Aenderungen sind dann keine Treffer
+        if (schutzTicks > 0 || mc.level != lastLevel) { lastHp = hp; lastHit = 0; }
         if (lastHp >= 0 && hp < lastHp) { lastHit = lastHp - hp; hitAge = 0; }
         lastHp = hp;
         if (++hitAge > 40) lastHit = 0;
@@ -196,25 +239,62 @@ public class AutoL implements ClientModInitializer {
         freeBefore = mc.screen == null;
 
         if (keyNow || (panic && !panicHeld)) {
-            send(p, keyNow ? "panikEinzel" : "panikMehr");
-            p.displayClientMessage(Component.literal("AutoL ausgeloest: Panik"), false);
+            ausloesen(p, keyNow ? "panikEinzel" : "panikMehr", "Panik");
         }
         panicHeld = panic;
 
+        totemPruefen(p);
+        if (schutzTicks > 0) { schutzTicks--; return; }
         if (!on("aktiv") || p.isCreative() || p.isSpectator() || !p.isAlive()) return;
 
         String grund = danger(mc, p, hp);
-        if (grund == null) { lastCause = null; return; }
-        String cause = grund.split("\\|", 2)[0];
-        // Ohne Zeitpause: erneut nur bei neuer Ursache oder neuem Schaden
+        // Erst nach einer halben Sekunde Ruhe gilt dieselbe Ursache wieder als neu
+        if (grund == null) { if (++ruhe >= 10) lastCause = null; return; }
+        ruhe = 0;
+        String[] teile = grund.split("\\|", 2); // Ursache|Anzeigetext
+        String cause = teile[0];
+
+        // Erneut nur bei neuer Ursache oder neuem Schaden
         boolean neu = !cause.equals(lastCause) || hp < sentHp;
+        if (neu && seitSenden < num("pause", 0)) return; // wird nach der Pause nachgeholt
         sentHp = hp;
         if (neu) {
             lastCause = cause;
-            String[] teile = grund.split("\\|", 2); // Ursache|Anzeigetext
-            send(p, teile[0]);
-            p.displayClientMessage(Component.literal("AutoL ausgeloest: " + teile[1]), false);
+            ausloesen(p, cause, teile[1]);
         }
+    }
+
+    private void ausloesen(LocalPlayer p, String ursache, String text) {
+        boolean test = on("testmodus");
+        zuletzt = text;
+        seitSenden = 0;
+        if (!test) send(p, ursache);
+        if (on("ton")) p.playSound(SoundEvents.NOTE_BLOCK_PLING.value(), 1f, 1.5f);
+        p.displayClientMessage(Component.literal((test ? "AutoL Test (nichts gesendet): " : "AutoL ausgelöst: ") + text), false);
+    }
+
+    // Ein verbrauchtes Totem erkennt man am fehlenden Totem und der langen Regeneration danach
+    private void totemPruefen(LocalPlayer p) {
+        int jetzt = p.getInventory().countItem(Items.TOTEM_OF_UNDYING);
+        if (totems >= 0 && jetzt < totems) totemWeg = 10;
+        totems = jetzt;
+        if (totemAlarm > 0) totemAlarm--;
+        if (totemWeg > 0) {
+            totemWeg--;
+            var regen = p.getEffect(MobEffects.REGENERATION);
+            if (regen != null && regen.getDuration() > 850) { totemAlarm = 20; totemWeg = 0; }
+        }
+    }
+
+    // Vorlauf in Ticks; die Laufzeit zum Server kommt automatisch dazu
+    private int vorlauf(Minecraft mc, LocalPlayer p, String key) {
+        var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(p.getUUID());
+        int ping = info == null ? 0 : Math.clamp(info.getLatency(), 0, 1000);
+        return (int) num(key, 20) + (ping + 49) / 50;
+    }
+
+    private static String herzen(double schaden) {
+        return String.format(java.util.Locale.GERMAN, "ca. %.1f Herzen Schaden", schaden / 2);
     }
 
     // Eigener Befehl je Ursache, sonst der Standardbefehl
@@ -262,14 +342,16 @@ public class AutoL implements ClientModInitializer {
 
         DamageSource src = p.getLastDamageSource();
         if (src != null) pvp = pvpKind(src);
-        boolean feuer = p.isInLava() || p.isOnFire();
-        if (p.isInLava()) limit = num("lavaHerzen", 5) * 2;
-        else if (p.isOnFire()) limit = num("feuerHerzen", 3) * 2;
+        if (totemAlarm > 0 && on("totem") && (pvp == null || on(pvp))) return "totem|Totem verbraucht";
+        boolean feuerfest = p.hasEffect(MobEffects.FIRE_RESISTANCE);
+        boolean feuer = !feuerfest && (p.isInLava() || p.isOnFire());
+        if (feuer && p.isInLava()) limit = num("lavaHerzen", 5) * 2;
+        else if (feuer) limit = num("feuerHerzen", 3) * 2;
         if (hp > Math.max(limit, num("herzen", 4) * 2)) pvp = null;
 
         if (pvp == null || on(pvp)) {
             if (hp <= limit && on(feuer ? "lava" : "leben")) return (pvp != null ? pvp : feuer ? "lava" : "leben") + "|wenig Leben";
-            if (on("naechster") && lastHit > 0 && hp <= lastHit + 1) return (pvp != null ? pvp : "naechster") + "|naechster Treffer waere toedlich";
+            if (on("naechster") && lastHit > 0 && hp <= lastHit + 1) return (pvp != null ? pvp : "naechster") + "|nächster Treffer wäre tödlich";
         }
 
         // Mace-Angriff von oben
@@ -284,38 +366,32 @@ public class AutoL implements ClientModInitializer {
         if (on("void") && p.getY() < minY && v.y < -0.5) return "void|Void";
 
         // Betten (Nether/End) und geladene Seelenanker (sonst) explodieren beim Anklicken
-        boolean nether = mc.level.dimension() == Level.NETHER;
-        boolean end = mc.level.dimension() == Level.END;
-        if (net.minecraft.core.BlockPos.betweenClosedStream(p.getBoundingBox().inflate(5)).anyMatch(pos -> {
-            if (!on("falle")) return false;
-            var state = mc.level.getBlockState(pos);
-            return ((nether || end) && state.is(BlockTags.BEDS))
-                    || (!nether && state.is(Blocks.RESPAWN_ANCHOR)
-                        && state.getValue(net.minecraft.world.level.block.RespawnAnchorBlock.CHARGE) > 0);
-        })) return "falle|Explosionsfalle";
-
-        if (p.isFallFlying() && on("elytra")) {
-            double speed = v.horizontalDistance();
-            BlockHitResult hit = ray(p, p.position().add(v.scale(20)));
-            double damage = Math.max(speed * 10 - 3, 0);
-            if (hit.getType() != HitResult.Type.MISS && hp - damage <= limit) return "elytra|Elytra-Crash";
-        } else if (on("fall") && !p.isFallFlying() && v.y < -0.6 && !p.isInWater()) {
-            BlockHitResult hit = ray(p, p.position().add(v.x * 10, v.y * 20 - 4, v.z * 10));
-            if (hit.getType() != HitResult.Type.MISS
-                    && !mc.level.getFluidState(hit.getBlockPos()).is(FluidTags.WATER)) {
-                double damage = p.fallDistance + (p.getY() - hit.getLocation().y) - 3;
-                if (mc.level.getBlockState(hit.getBlockPos()).is(Blocks.POINTED_DRIPSTONE)) damage *= 2;
-                if (hp - damage <= limit) return "fall|Fallschaden";
+        if (on("falle")) {
+            boolean nether = mc.level.dimension() == Level.NETHER;
+            boolean end = mc.level.dimension() == Level.END;
+            for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(p.getX() - 5, p.getY() - 5, p.getZ() - 5),
+                    BlockPos.containing(p.getX() + 5, p.getY() + 6, p.getZ() + 5))) {
+                var state = mc.level.getBlockState(pos);
+                boolean gefahr = ((nether || end) && state.is(BlockTags.BEDS))
+                        || (!nether && state.is(Blocks.RESPAWN_ANCHOR) && state.getValue(RespawnAnchorBlock.CHARGE) > 0);
+                if (gefahr && explosionGefaehrlich(p, Math.sqrt(pos.distToCenterSqr(p.position())), 5, hp, limit))
+                    return "falle|Explosionsfalle";
             }
         }
+
+        String sturz = p.isFallFlying() ? elytra(mc, p, hp, limit) : fall(mc, p, hp, limit, feuerfest);
+        if (!p.isFallFlying()) elytraTicks = 0;
+        if (sturz != null) return sturz;
 
         // Gefahren, die auch bei vollem Leben toeten koennen
         for (Entity e : mc.level.getEntities(p, p.getBoundingBox().inflate(20))) {
             double d = e.distanceTo(p);
             EntityType<?> t = e.getType();
-            if (on("creeper") && e instanceof Creeper c && c.getSwellDir() > 0 && creeperDamage(mc, p, c) >= hp - 2) return "creeper|Creeper";
-            if (on("tnt") && (t == EntityType.TNT || t == EntityType.TNT_MINECART) && d < 9) return "tnt|TNT";
-            if (on("kristall") && t == EntityType.END_CRYSTAL && d < 8) return "kristall|Endkristall";
+            if (on("creeper") && e instanceof Creeper c && c.getSwellDir() > 0 && Vorhersage.explosion(p, d, c.isPowered() ? 6 : 3) >= hp - 2) return "creeper|Creeper";
+            if (on("tnt") && (t == EntityType.TNT || t == EntityType.TNT_MINECART) && d < 9
+                    && explosionGefaehrlich(p, d, t == EntityType.TNT ? 4 : 6, hp, limit)) return "tnt|TNT";
+            if (on("kristall") && t == EntityType.END_CRYSTAL && d < 8
+                    && explosionGefaehrlich(p, d, 6, hp, limit)) return "kristall|Endkristall";
             if (on("warden") && t == EntityType.WARDEN && d < 20) return "warden|Warden";
             if (on("feuerball") && (t == EntityType.FIREBALL || t == EntityType.WITHER_SKULL) && d < 16) return "feuerball|Feuerball";
             if (on("block") && e instanceof FallingBlockEntity fb && e.getY() > p.getY()
@@ -327,21 +403,73 @@ public class AutoL implements ClientModInitializer {
         return null;
     }
 
-    // Schaetzt den Creeper-Schaden (ohne Explosionsschutz, also eher zu hoch)
-    private double creeperDamage(Minecraft mc, LocalPlayer p, Creeper c) {
-        Difficulty diff = mc.level.getDifficulty();
-        if (diff == Difficulty.PEACEFUL) return 0;
-        double power = c.isPowered() ? 6 : 3;
-        double dist = Math.max(c.distanceTo(p) - 1, 0); // 1 Block Reserve
-        double impact = Math.max(1 - dist / (power * 2), 0);
-        if (impact == 0) return 0;
-        double dmg = (impact * impact + impact) / 2 * 7 * power * 2 + 1;
-        if (diff == Difficulty.EASY) dmg = Math.min(dmg / 2 + 1, dmg);
-        if (diff == Difficulty.HARD) dmg *= 1.5;
-        double armor = p.getArmorValue();
-        double tough = p.getAttributeValue(Attributes.ARMOR_TOUGHNESS);
-        double def = Math.min(20, Math.max(armor / 5, armor - 4 * dmg / (tough + 8)));
-        return dmg * (1 - def / 25);
+    // Ausgeschaltet zaehlt wie frueher nur die Entfernung
+    private boolean explosionGefaehrlich(LocalPlayer p, double abstand, double staerke, float hp, double limit) {
+        return !on("explosionGenau") || hp - Vorhersage.explosion(p, abstand, staerke) <= limit;
+    }
+
+    private String fall(Minecraft mc, LocalPlayer p, float hp, double limit, boolean feuerfest) {
+        if (p.getDeltaMovement().y > -0.5 || p.onGround() || p.isInWater() || p.isInLava() || p.isPassenger()
+                || p.onClimbable() || p.getAbilities().mayfly || p.hasEffect(MobEffects.SLOW_FALLING)) return null;
+        boolean imFall = on("fall"), inLava = on("lava") && !feuerfest;
+        if (!imFall && !inLava) return null;
+        int vor = vorlauf(mc, p, "fallVorlauf");
+        Flugbahn.Ergebnis e = Vorhersage.fall(mc, p, Math.max(vor, 60));
+        boolean bald = e.ticks() <= vor;
+        if (e.art() == Flugbahn.Art.LAVA) return inLava && bald ? "lava|Sturz in Lava" : null;
+        if (!imFall || e.art() == Flugbahn.Art.WEICH) return null;
+        boolean boden = e.art() == Flugbahn.Art.BODEN;
+        if (boden && Vorhersage.weicherBoden(p, e)) return null;
+
+        int modus = (int) num("fallModus", 0);
+        if (modus != 1 && boden && bald) {
+            double schaden = Vorhersage.fallSchaden(p, e, e.hoehe());
+            if (schaden > 0 && hp - schaden <= limit)
+                return "fall|Fallschaden (" + Math.round(e.hoehe()) + " Blöcke, " + herzen(schaden) + ")";
+        }
+        if (modus != 0) {
+            double grenze = num("fallDistanz", 20);
+            if (p.fallDistance >= grenze || (boden && bald && e.hoehe() >= grenze))
+                return "fall|Falldistanz (" + Math.round(boden ? e.hoehe() : p.fallDistance) + " Blöcke)";
+        }
+        return null;
+    }
+
+    private String elytra(Minecraft mc, LocalPlayer p, float hp, double limit) {
+        if (on("elytraKaputt")) {
+            ItemStack elytra = p.getItemBySlot(EquipmentSlot.CHEST);
+            int rest = elytra.isDamageableItem() ? elytra.getMaxDamage() - elytra.getDamageValue() - 1 : Integer.MAX_VALUE;
+            int grenze = (int) num("elytraHaltbarkeit", 10);
+            if (rest <= grenze) {
+                // Nur gefaehrlich, wenn der Absturz von hier aus zu viel Schaden macht
+                BlockHitResult unten = ray(p, p.position().add(0, -400, 0));
+                boolean wasser = unten.getType() != HitResult.Type.MISS
+                        && mc.level.getFluidState(unten.getBlockPos()).is(FluidTags.WATER);
+                double hoehe = unten.getType() == HitResult.Type.MISS ? 400 : p.getY() - unten.getLocation().y;
+                if (!wasser && hp - Vorhersage.fallSchaden(p, null, hoehe) <= limit)
+                    return "elytraKaputt|Elytra fast kaputt (noch " + rest + ")";
+            } else if (rest <= grenze + 30 && p.tickCount % 20 == 0) {
+                p.displayClientMessage(Component.literal("Elytra fast kaputt: noch " + rest), true);
+            }
+        }
+        if (!on("elytra")) return null;
+
+        int vor = vorlauf(mc, p, "elytraVorlauf");
+        double schutz = Vorhersage.schutz(p, false, false);
+        double minWand = schutz <= 0 ? Double.MAX_VALUE : Math.max((hp - limit) / schutz, 0.5);
+        Flugbahn.Ergebnis e = Vorhersage.elytra(mc, p, minWand, vor);
+        String grund = null;
+        if (e.art() == Flugbahn.Art.WAND) {
+            grund = "elytra|Elytra-Crash (" + herzen(e.wand() * schutz) + ")";
+        } else if (e.art() == Flugbahn.Art.LAVA && !p.hasEffect(MobEffects.FIRE_RESISTANCE)) {
+            grund = "elytra|Elytra-Flug in Lava";
+        } else if (e.art() == Flugbahn.Art.BODEN) {
+            double schaden = Vorhersage.fallSchaden(p, e, e.hoehe());
+            if (schaden > 0 && hp - schaden <= limit) grund = "elytra|Elytra-Sturz (" + herzen(schaden) + ")";
+        }
+        // Kurzes Umsehen soll nicht ausloesen: 3 Ticks nacheinander, ausser es wird sehr knapp
+        elytraTicks = grund == null ? 0 : elytraTicks + 1;
+        return grund != null && (elytraTicks >= 3 || e.ticks() <= 8) ? grund : null;
     }
 
     private BlockHitResult ray(LocalPlayer p, Vec3 end) {
