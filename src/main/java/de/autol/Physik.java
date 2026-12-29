@@ -4,9 +4,10 @@ package de.autol;
 final class Physik {
     private Physik() {}
 
-    /** Fallschaden in Lebenspunkten; sicher = Bloecke ohne Schaden (normal 3). */
+    /** Fallschaden in Lebenspunkten; sicher = Bloecke ohne Schaden (normal 3).
+     *  Die 0.02 gleichen Rundungen der Flugbahn aus, lieber etwas zu viel als zu wenig. */
     static double fallSchaden(double hoehe, double sicher, double faktor) {
-        return Math.max(0, Math.floor((hoehe + 1e-6 - sicher) * faktor));
+        return Math.max(0, Math.floor((hoehe + 0.02 - sicher) * faktor));
     }
 
     /** Elytra-Aufprall an einer Wand: es zaehlt nur das verlorene waagerechte Tempo. */
