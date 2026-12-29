@@ -20,9 +20,9 @@ public class SpielTest implements FabricClientGameTest {
 
     void neu() {
         cmd("clear @a"); cmd("effect clear @a"); cmd("kill @e[type=!player]");
-        cmd("fill -20 -60 -20 20 -40 20 air"); cmd("tp @a 0 -60 0 0 0");
+        cmd("fill -20 -60 -20 20 -51 20 air"); cmd("fill -20 -61 -20 20 -61 20 grass_block"); cmd("tp @a 0 -60 0 0 0");
         c.waitTicks(5);
-        cmd("effect give @a instant_health 1 10"); cmd("effect give @a saturation 1 10");
+        cmd("effect give @a instant_health 1 10"); 
         c.waitTicks(30); cmd("effect clear @a"); c.waitTicks(15);
         c.runOnClient(mc -> { mod.zuletzt = ""; for (String k : new String[]{"fallModus"}) mod.set(k, "0"); mod.set("fallDistanz", "20"); });
     }
@@ -60,7 +60,7 @@ public class SpielTest implements FabricClientGameTest {
         mod = (AutoL) FabricLoader.getInstance().getEntrypoints("client", ClientModInitializer.class).stream().filter(x -> x instanceof AutoL).findFirst().get();
         sp = c.worldBuilder().create();
         sp.getClientWorld().waitForChunksRender();
-        cmd("gamemode survival @a"); cmd("difficulty normal");
+        cmd("gamemode survival @a"); cmd("difficulty normal"); cmd("gamerule naturalRegeneration false"); cmd("gamerule natural_health_regeneration false");
         c.runOnClient(mc -> mod.set("testmodus", "true"));
         c.waitTicks(30);
 
@@ -102,8 +102,18 @@ public class SpielTest implements FabricClientGameTest {
 
         // Elytra
         cmd("fill -20 -30 45 20 30 46 stone"); cmd("forceload add -32 -32 32 64");
-        neu(); cmd("item replace entity @a armor.chest with elytra"); cmd("tp @a 0.5 0 0.5 0 0"); c.waitTicks(3); fliegen(0, 0, 1.6);
+        neu(); cmd("item replace entity @a armor.chest with elytra"); cmd("tp @a 0.5 0 0.5 0 0"); c.waitTicks(3); fliegen(0, 0, 2.6);
         String s = warten(35); ok("Elytra frontal gegen Wand", s.startsWith("Elytra-Crash"), "'" + s + "' Leben danach " + hp());
+        neu(); cmd("item replace entity @a armor.chest with elytra"); cmd("tp @a 0.5 0 0.5 0 0"); c.waitTicks(3); fliegen(0, 0, 1.2);
+        s = warten(50); ok("Elytra langsam gegen Wand (ungefaehrlich)", s.isEmpty(), "'" + s + "' Leben danach " + hp());
+        // Schaetzung gegen Wirklichkeit, Herzgrenze hoch, damit immer ausgeloest wird
+        for (double v : new double[]{1.4, 1.8, 2.2}) {
+            neu(); c.runOnClient(mc -> mod.set("herzen", "9.8")); cmd("item replace entity @a armor.chest with elytra"); cmd("tp @a 0.5 0 0.5 0 0"); c.waitTicks(3); fliegen(0, 0, v);
+            s = warten(60); ok("Vergleich Elytra Tempo " + v, s.startsWith("Elytra-Crash"), "'" + s + "' echter Schaden Herzen " + (20 - hp()) / 2);
+        }
+        for (int h : new int[]{8, 13, 19}) { neu(); cmd("item replace entity @a armor.feet with diamond_boots[enchantments={feather_falling:2,protection:3}]"); fall("Vergleich Federfall II + Schutz III, Fall " + h, h, "Fallschaden"); }
+        for (int h : new int[]{8, 15, 21}) { neu(); fall("Vergleich ohne Schutz, Fall " + h, h, "Fallschaden"); }
+        c.runOnClient(mc -> mod.set("herzen", "4"));
         neu(); cmd("item replace entity @a armor.chest with elytra"); cmd("tp @a 0.5 0 0.5 180 0"); c.waitTicks(3); fliegen(0, 0, -1.2);
         s = warten(40); ok("Elytra freier Flug", s.isEmpty(), "'" + s + "'");
         neu(); cmd("item replace entity @a armor.chest with elytra"); cmd("tp @a 0.5 -52 0.5 180 0"); c.waitTicks(3); fliegen(0, -0.1, -0.7);
@@ -113,8 +123,8 @@ public class SpielTest implements FabricClientGameTest {
         neu(); cmd("item replace entity @a armor.chest with elytra[damage=425]"); cmd("tp @a 0.5 0 0.5 180 0"); c.waitTicks(3); fliegen(0, 0, -0.7);
         s = warten(15); ok("Elytra fast kaputt", s.startsWith("Elytra fast kaputt"), "'" + s + "'");
 
-        neu(); cmd("item replace entity @a weapon.offhand with totem_of_undying"); c.waitTicks(5); cmd("damage @a 100 generic");
-        s = warten(20); ok("Totem", s.startsWith("Totem"), "'" + s + "'");
+        neu(); cmd("item replace entity @a weapon.offhand with totem_of_undying"); c.waitTicks(5); cmd("damage @p 100 minecraft:generic");
+        s = warten(20); ok("Totem", s.startsWith("Totem"), "'" + s + "' Leben " + hp());
         neu(); cmd("summon tnt 2 -60 0 {fuse:60}"); s = warten(10); ok("TNT nah", s.startsWith("TNT"), "'" + s + "'");
         neu(); for (String t : new String[]{"head with netherite_helmet", "chest with netherite_chestplate", "legs with netherite_leggings", "feet with netherite_boots"}) cmd("item replace entity @a armor." + t + "[enchantments={protection:4}]");
         c.waitTicks(5); cmd("summon tnt 7 -60 0 {fuse:60}"); s = warten(10); ok("TNT fern mit Netherit", s.isEmpty(), "'" + s + "'");
