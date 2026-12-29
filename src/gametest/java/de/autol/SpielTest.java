@@ -43,7 +43,7 @@ public class SpielTest implements FabricClientGameTest {
         ok(name, erwartet.isEmpty() ? s.isEmpty() : s.startsWith(erwartet), "'" + s + "' Leben danach " + hp());
     }
     void fliegen(double vx, double vy, double vz) {
-        sp.getServer().runOnServer(srv -> { var q = srv.getPlayerList().getPlayers().get(0); q.setDeltaMovement(vx, vy, vz); q.startFallFlying(); });
+        sp.getServer().runOnServer(srv -> { var q = srv.getPlayerList().getPlayers().get(0); q.setDeltaMovement(vx, vy, vz); });
         c.runOnClient(mc -> {
             mc.player.setDeltaMovement(vx, vy, vz);
             mc.player.startFallFlying();
