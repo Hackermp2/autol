@@ -54,12 +54,14 @@ public class SpielTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext ctx) {
         c = ctx;
         try { lauf(); log.add("FERTIG"); }
-        catch (Throwable t) { log.add("ABBRUCH " + t + " " + Arrays.toString(Arrays.copyOf(t.getStackTrace(), 6))); }
+        catch (Throwable t) { try { log.add("ZUSTAND " + c.computeOnClient(mc -> (mc.screen == null ? "kein Fenster" : mc.screen.getClass().getName()) + " spieler=" + (mc.player != null) + " welt=" + (mc.level != null) + " server=" + (mc.getSingleplayerServer() == null ? "-" : mc.getSingleplayerServer().isReady() + "/" + mc.getSingleplayerServer().getTickCount()))); } catch (Throwable x) { log.add("ZUSTAND? " + x); }
+            log.add("ABBRUCH " + t + " " + Arrays.toString(Arrays.copyOf(t.getStackTrace(), 6))); }
         schreiben();
     }
 
     void lauf() throws Exception {
         mod = (AutoL) FabricLoader.getInstance().getEntrypoints("client", ClientModInitializer.class).stream().filter(x -> x instanceof AutoL).findFirst().get();
+        if ("1".equals(System.getenv("NURLADEN"))) { long t0 = System.nanoTime(); sp = c.worldBuilder().create(); log.add("OK   geladen in " + (System.nanoTime() - t0) / 1000000 + " ms"); schreiben(); sp.close(); return; }
         sp = c.worldBuilder().create();
         sp.getClientWorld().waitForChunksRender();
         cmd("gamemode survival @a"); cmd("difficulty normal"); cmd("gamerule naturalRegeneration false"); cmd("gamerule natural_health_regeneration false");

@@ -17,5 +17,29 @@ jobs:
       - name: Spielen
         env: { ERGEBNIS: "${{ github.workspace }}/ergebnis.txt" }
         run: |
-          xvfb-run -a -s "-screen 0 1280x960x24" gradle runClientGameTest > log.txt 2>&1 || echo "Exit $?" >> ergebnis.txt
-          M=$( (cat ergebnis.txt; echo ---; grep -iE 'went wrong|exception|crash' log.txt | head -15) | head -c 12000 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g'); echo "::notice title=ergebnis::$M"
+          for v in 1 2 3; do
+            rm -f ergebnis.txt; xvfb-run -a -s "-screen 0 1280x960x24" gradle runClientGameTest > log.txt 2>&1 || echo "Exit $?" >> ergebnis.txt
+            cat ergebnis.txt >> alle.txt; echo "--- Versuch $v" >> alle.txt
+            grep -q ABBRUCH ergebnis.txt || break
+          done
+          M=$(head -c 12000 alle.txt | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g'); echo "::notice title=ergebnis::$M"
+      - name: Ladevergleich neu und alt
+        env: { ERGEBNIS: "${{ github.workspace }}/ergebnis.txt", NURLADEN: "1" }
+        run: |
+          rm -f alle.txt
+          for art in neu alt; do
+            if [ $art = alt ]; then
+              git fetch -q --depth 50 origin main && git checkout -q FETCH_HEAD -- src/main
+              rm -f src/main/java/de/autol/{Physik,Flugbahn,Vorhersage}.java
+              python3 - <<'P'
+          import re
+          p='src/gametest/java/de/autol/SpielTest.java'; s=open(p).read()
+          a=s.index('        // Menue: passen'); b=s.index('        sp.close();\n    }',a); s=s[:a]+s[b:]
+          s=s.replace('c.computeOnClient(mc -> mod.zuletzt)','""').replace('mod.zuletzt = "";','')
+          open(p,'w').write(s)
+          P
+            fi
+            for v in 1 2 3 4; do rm -f ergebnis.txt; xvfb-run -a -s "-screen 0 1280x960x24" gradle runClientGameTest > log.txt 2>&1 || true
+              echo "$art: $(cat ergebnis.txt | cut -c1-200 | tr '\n' ' ' || grep -m3 error: log.txt)" >> alle.txt; done
+          done
+          M=$(head -c 12000 alle.txt | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g'); echo "::notice title=ergebnis::$M"
