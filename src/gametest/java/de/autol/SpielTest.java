@@ -19,6 +19,7 @@ public class SpielTest implements FabricClientGameTest {
     float hp() { return c.computeOnClient(mc -> mc.player.getHealth() + mc.player.getAbsorptionAmount()); }
 
     void neu() {
+        if (hp() <= 0) { c.runOnClient(mc -> { mc.player.respawn(); mc.setScreen(null); }); c.waitTicks(40); }
         cmd("clear @a"); cmd("effect clear @a"); cmd("kill @e[type=!player]");
         cmd("fill -20 -60 -20 20 -51 20 air"); cmd("fill -20 -61 -20 20 -61 20 grass_block"); cmd("tp @a 0 -60 0 0 0");
         c.waitTicks(5);
@@ -42,6 +43,7 @@ public class SpielTest implements FabricClientGameTest {
         ok(name, erwartet.isEmpty() ? s.isEmpty() : s.startsWith(erwartet), "'" + s + "' Leben danach " + hp());
     }
     void fliegen(double vx, double vy, double vz) {
+        sp.getServer().runOnServer(srv -> { var q = srv.getPlayerList().getPlayers().get(0); q.setDeltaMovement(vx, vy, vz); q.startFallFlying(); });
         c.runOnClient(mc -> {
             mc.player.setDeltaMovement(vx, vy, vz);
             mc.player.startFallFlying();
@@ -123,6 +125,8 @@ public class SpielTest implements FabricClientGameTest {
         neu(); cmd("item replace entity @a armor.chest with elytra[damage=425]"); cmd("tp @a 0.5 0 0.5 180 0"); c.waitTicks(3); fliegen(0, 0, -0.7);
         s = warten(15); ok("Elytra fast kaputt", s.startsWith("Elytra fast kaputt"), "'" + s + "'");
 
+        neu(); cmd("item replace entity @a armor.chest with elytra[damage=425]"); cmd("tp @a 0.5 -56 0.5 180 0"); c.waitTicks(1); fliegen(0, 0, -0.7);
+        s = warten(15); ok("Elytra fast kaputt, aber niedrig", s.isEmpty(), "'" + s + "'");
         neu(); cmd("item replace entity @a weapon.offhand with totem_of_undying"); c.waitTicks(5); cmd("damage @p 100 minecraft:generic");
         s = warten(20); ok("Totem", s.startsWith("Totem"), "'" + s + "' Leben " + hp());
         neu(); cmd("summon tnt 2 -60 0 {fuse:60}"); s = warten(10); ok("TNT nah", s.startsWith("TNT"), "'" + s + "'");
