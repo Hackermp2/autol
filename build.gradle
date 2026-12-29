@@ -12,3 +12,4 @@ java {
     targetCompatibility = JavaVersion.VERSION_21
 }
 tasks.withType(JavaCompile).configureEach { options.release = 21; options.encoding = 'UTF-8' }
+fabricApi { configureTests { createSourceSet = true; modId = "autol-test"; enableGameTests = false; enableClientGameTests = true; eula = true } }

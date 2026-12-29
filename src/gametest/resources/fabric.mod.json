@@ -1,0 +1,2 @@
+{ "schemaVersion": 1, "id": "autol-test", "version": "1", "name": "AutoL Test", "environment": "*",
+  "entrypoints": { "fabric-client-gametest": ["de.autol.SpielTest"] } }

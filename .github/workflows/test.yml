@@ -1,0 +1,21 @@
+name: spieltest
+on: { push: { branches: [autotest] } }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 9.2.1 }
+      - name: Kompilieren
+        run: |
+          set -o pipefail
+          gradle compileJava compileGametestJava > log.txt 2>&1 || { M=$(grep -A3 -E 'error:|went wrong|Could not' log.txt | head -c 12000 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g'); echo "::error title=compile::$M"; exit 1; }
+      - name: Spielen
+        env: { ERGEBNIS: "${{ github.workspace }}/ergebnis.txt" }
+        run: |
+          xvfb-run -a -s "-screen 0 1280x960x24" gradle runClientGameTest > log.txt 2>&1 || echo "Exit $?" >> ergebnis.txt
+          M=$( (cat ergebnis.txt; echo ---; grep -iE 'went wrong|exception|crash' log.txt | head -15) | head -c 12000 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g'); echo "::notice title=ergebnis::$M"
